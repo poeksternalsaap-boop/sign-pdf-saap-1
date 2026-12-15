@@ -1,0 +1,1354 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>PDF Sign Pro - Tanda Tangan & Auto Remove Background</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Font Awesome untuk Ikon -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- PDF.js untuk merender halaman PDF ke Canvas -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <!-- PDF-Lib untuk menggabungkan tanda tangan ke file PDF asli & unduh -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            touch-action: manipulation;
+            overscroll-behavior-y: contain;
+        }
+
+        /* Pola papan catur transparan untuk preview tanda tangan */
+        .checkerboard-bg {
+            background-color: #ffffff;
+            background-image: 
+                linear-gradient(45deg, #e5e7eb 25%, transparent 25%), 
+                linear-gradient(-45deg, #e5e7eb 25%, transparent 25%), 
+                linear-gradient(45deg, transparent 75%, #e5e7eb 75%), 
+                linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+            background-size: 16px 16px;
+            background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+        }
+
+        /* Styling khusus elemen tanda tangan yang bisa digeser & diubah ukuran */
+        .sig-overlay {
+            position: absolute;
+            border: 2px dashed #3b82f6;
+            background-color: rgba(59, 130, 246, 0.05);
+            cursor: move;
+            touch-action: none;
+            user-select: none;
+            z-index: 20;
+            border-radius: 4px;
+        }
+
+        .sig-overlay.active {
+            border: 2px solid #2563eb;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+        }
+
+        /* Tombol sudut untuk resize & hapus pada overlay tanda tangan */
+        .resize-handle {
+            position: absolute;
+            bottom: -12px;
+            right: -12px;
+            width: 28px;
+            height: 28px;
+            background-color: #2563eb;
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            cursor: nwse-resize;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+            touch-action: none;
+        }
+
+        .delete-handle {
+            position: absolute;
+            top: -12px;
+            right: -12px;
+            width: 28px;
+            height: 28px;
+            background-color: #ef4444;
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+
+        .duplicate-all-handle {
+            position: absolute;
+            top: -12px;
+            left: -12px;
+            width: 28px;
+            height: 28px;
+            background-color: #059669;
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+    <!-- Navbar / Header -->
+    <header class="bg-white shadow-sm sticky top-0 z-30 px-4 py-3 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+                <i class="fa-solid fa-file-signature text-lg"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-base sm:text-lg leading-tight text-slate-900">PDF Sign Pro</h1>
+                <p class="text-[11px] text-slate-500 hidden sm:block">Tanda Tangan PDF & Auto Hapus Background</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+            <!-- Tombol Tambah PDF Lainnya -->
+            <label for="pdfInput" id="addMorePdfBtn" class="hidden cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-medium px-3 py-2 rounded-xl transition flex items-center gap-1.5">
+                <i class="fa-solid fa-file-circle-plus text-blue-600"></i>
+                <span class="hidden sm:inline">Tambah PDF</span>
+            </label>
+
+            <!-- Tombol Download Semua PDF (Muncul jika > 1 dokumen) -->
+            <button id="downloadAllPdfBtn" class="hidden bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold px-3 py-2 rounded-xl shadow-sm transition flex items-center gap-1.5" title="Simpan Semua PDF">
+                <i class="fa-solid fa-file-zipper"></i>
+                <span class="hidden md:inline">Simpan Semua</span>
+            </button>
+
+            <!-- Tombol Download PDF Aktif -->
+            <button id="downloadPdfBtn" disabled class="bg-blue-600 disabled:bg-slate-300 disabled:cursor-not-allowed hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold px-3.5 sm:px-4 py-2 rounded-xl shadow-sm transition flex items-center gap-2">
+                <i class="fa-solid fa-download"></i>
+                <span>Simpan PDF</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Bilah Tab Multi-PDF (Muncul saat ada dokumen diunggah) -->
+    <div id="pdfTabsBar" class="hidden bg-slate-200/80 border-b border-slate-300 px-3 py-2 flex items-center gap-2 overflow-x-auto z-20">
+        <!-- Daftar tab file PDF akan dirender secara dinamis di sini -->
+    </div>
+
+    <!-- Area Notifikasi (Pengganti alert) -->
+    <div id="toastContainer" class="fixed top-24 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+    <!-- Konten Utama -->
+    <main class="flex-1 flex flex-col items-center justify-center p-3 sm:p-6 overflow-hidden relative">
+        
+        <!-- Layar Awal: Upload PDF -->
+        <div id="uploadScreen" class="w-full max-w-md bg-white rounded-2xl shadow-md p-6 sm:p-8 text-center border border-slate-200">
+            <div class="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <i class="fa-solid fa-copy text-3xl"></i>
+            </div>
+            <h2 class="text-xl font-bold text-slate-800 mb-2">Pilih Dokumen PDF</h2>
+            <p class="text-sm text-slate-500 mb-6">Anda dapat memilih satu atau beberapa file PDF sekaligus untuk dibubuhi tanda tangan.</p>
+            
+            <input type="file" id="pdfInput" accept="application/pdf" multiple class="hidden">
+            <label for="pdfInput" class="w-full cursor-pointer bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-semibold py-3.5 px-6 rounded-xl shadow-md transition flex items-center justify-center gap-2">
+                <i class="fa-solid fa-upload"></i>
+                <span>Pilih File PDF (Bisa Banyak)</span>
+            </label>
+            <p class="text-xs text-slate-400 mt-4"><i class="fa-solid fa-shield-halved mr-1"></i> 100% Aman. Semua dokumen diproses langsung di browser HP Anda.</p>
+        </div>
+
+        <!-- Area Kerja PDF (Tersembunyi sebelum PDF diunggah) -->
+        <div id="workspaceScreen" class="hidden w-full max-w-4xl flex-1 flex flex-col items-center">
+            
+            <!-- Navigasi Halaman PDF -->
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 px-3 py-1.5 mb-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-sm">
+                <div class="flex items-center gap-2 sm:gap-3">
+                    <button id="prevPageBtn" class="p-2 text-slate-600 hover:text-blue-600 disabled:opacity-30">
+                        <i class="fa-solid fa-chevron-left"></i>
+                    </button>
+                    <span class="font-medium text-slate-700">
+                        Halaman <span id="currentPageNum">1</span> dari <span id="totalPagesNum">1</span>
+                    </span>
+                    <button id="nextPageBtn" class="p-2 text-slate-600 hover:text-blue-600 disabled:opacity-30">
+                        <i class="fa-solid fa-chevron-right"></i>
+                    </button>
+                </div>
+
+                <!-- Kontrol Duplikat & Auto-Sync Semua Halaman -->
+                <div id="multiPageTools" class="hidden flex items-center gap-2 border-l border-slate-200 pl-2 sm:pl-3">
+                    <label for="autoDuplicateToggle" class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 select-none" title="Otomatis terapkan tanda tangan baru & perubahan posisi ke semua halaman">
+                        <input type="checkbox" id="autoDuplicateToggle" class="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer">
+                        <span>Auto Semua Halaman</span>
+                    </label>
+
+                    <button id="applyAllPagesBtn" class="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-sm transition flex items-center gap-1.5" title="Salin tanda tangan di halaman ini ke seluruh halaman sekarang">
+                        <i class="fa-solid fa-clone"></i>
+                        <span>Duplikat Sekarang</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Wadah Halaman PDF & Lapisan Tanda Tangan -->
+            <div class="relative inline-block max-w-full bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden">
+                <canvas id="pdfCanvas" class="block max-w-full h-auto"></canvas>
+                <div id="signaturesLayer" class="absolute inset-0 w-full h-full"></div>
+            </div>
+
+            <!-- Petunjuk Singkat -->
+            <p class="text-xs text-slate-500 mt-2 text-center">
+                <i class="fa-solid fa-hand-pointer mr-1"></i> Geser untuk pindah, tarik sudut kanan bawah untuk ukuran, atau klik ikon <i class="fa-solid fa-clone text-emerald-600 mx-0.5"></i> hijau untuk duplikat ke semua halaman.
+            </p>
+        </div>
+    </main>
+
+    <!-- Bottom Action Bar (Khusus Mobile & Desktop saat PDF terbuka) -->
+    <footer id="bottomToolbar" class="hidden bg-white border-t border-slate-200 p-3 sticky bottom-0 z-30 shadow-[0_-4px_10px_rgba(0,0,0,0.03)]">
+        <div class="max-w-lg mx-auto flex items-center justify-around gap-3">
+            <button id="openDrawModalBtn" class="flex-1 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-medium py-3 px-4 rounded-xl shadow-sm transition flex items-center justify-center gap-2 text-sm">
+                <i class="fa-solid fa-pen-nib"></i>
+                <span>Gambar TTD</span>
+            </button>
+            <button id="openUploadSigModalBtn" class="flex-1 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-medium py-3 px-4 rounded-xl shadow-sm transition flex items-center justify-center gap-2 text-sm">
+                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                <span>Foto TTD (Auto Hapus BG)</span>
+            </button>
+        </div>
+    </footer>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 1: GAMBAR TANDA TANGAN LANGSUNG DI LAYAR -->
+    <!-- ===================================================================== -->
+    <div id="drawModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden flex flex-col">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 class="font-bold text-slate-800">Gambar Tanda Tangan</h3>
+                <button class="closeModalBtn text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-xl"></i>
+                </button>
+            </div>
+
+            <div class="p-4 sm:p-5">
+                <!-- Pilihan Warna & Ketebalan Pena -->
+                <div class="flex items-center justify-between mb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-medium text-slate-500">Warna:</span>
+                        <button class="pen-color w-7 h-7 rounded-full bg-black ring-2 ring-offset-2 ring-blue-500" data-color="#000000"></button>
+                        <button class="pen-color w-7 h-7 rounded-full bg-blue-700" data-color="#1d4ed8"></button>
+                        <button class="pen-color w-7 h-7 rounded-full bg-red-600" data-color="#dc2626"></button>
+                    </div>
+                    <button id="clearDrawBtn" class="text-xs font-semibold text-red-600 hover:bg-red-50 px-3 py-1.5 rounded-lg transition">
+                        <i class="fa-solid fa-eraser mr-1"></i> Bersihkan
+                    </button>
+                </div>
+
+                <!-- Kanvas Tanda Tangan -->
+                <div class="border-2 border-dashed border-slate-300 rounded-xl bg-slate-50 overflow-hidden relative h-56 sm:h-64">
+                    <canvas id="drawCanvas" class="w-full h-full touch-none cursor-crosshair"></canvas>
+                    <span id="drawPlaceholder" class="absolute inset-0 flex items-center justify-center text-slate-400 text-sm pointer-events-none">
+                        Goreskan tanda tangan Anda di sini
+                    </span>
+                </div>
+            </div>
+
+            <div class="px-5 py-4 bg-slate-50 border-t border-slate-100 flex gap-3">
+                <button class="closeModalBtn flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-medium text-sm hover:bg-slate-100">
+                    Batal
+                </button>
+                <button id="saveDrawSigBtn" class="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 text-white font-semibold text-sm hover:bg-blue-700 shadow-sm">
+                    Gunakan Tanda Tangan
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 2: UNGGAH FOTO TANDA TANGAN + AUTO REMOVE BACKGROUND -->
+    <!-- ===================================================================== -->
+    <div id="uploadSigModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                    <h3 class="font-bold text-slate-800">Foto Tanda Tangan</h3>
+                    <p class="text-xs text-slate-500">Otomatis menghapus latar belakang kertas</p>
+                </div>
+                <button class="closeModalBtn text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-xl"></i>
+                </button>
+            </div>
+
+            <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
+                <!-- Input File / Kamera -->
+                <input type="file" id="sigImageInput" accept="image/*" class="hidden">
+                <label for="sigImageInput" class="w-full cursor-pointer border-2 border-dashed border-indigo-300 bg-indigo-50/50 hover:bg-indigo-50 rounded-xl p-4 flex flex-col items-center justify-center text-center transition">
+                    <i class="fa-solid fa-camera text-2xl text-indigo-600 mb-1.5"></i>
+                    <span class="text-sm font-semibold text-indigo-900">Ambil Foto atau Pilih dari Galeri</span>
+                    <span class="text-xs text-indigo-600/80 mt-0.5">Foto tanda tangan di atas kertas putih polos</span>
+                </label>
+
+                <!-- Preview & Pengaturan Threshold Penghapus Background -->
+                <div id="bgRemovalPreviewSection" class="hidden space-y-4">
+                    <div>
+                        <div class="flex justify-between items-center mb-1.5">
+                            <span class="text-xs font-semibold text-slate-700">Hasil Transparan (Siap Tempel):</span>
+                            <span class="text-[11px] bg-green-100 text-green-700 font-medium px-2 py-0.5 rounded-full">
+                                <i class="fa-solid fa-check mr-1"></i>Background Dihapus
+                            </span>
+                        </div>
+                        <div class="checkerboard-bg border border-slate-300 rounded-xl h-48 flex items-center justify-center overflow-hidden p-2">
+                            <canvas id="processedSigCanvas" class="max-w-full max-h-full object-contain"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Slider Sensitivitas Hapus Background -->
+                    <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">
+                        <div>
+                            <div class="flex justify-between text-xs font-medium text-slate-700 mb-1">
+                                <span><i class="fa-solid fa-sliders mr-1 text-indigo-600"></i> Sensitivitas Hapus Bayangan</span>
+                                <span id="thresholdValText" class="font-bold text-indigo-600">35</span>
+                            </div>
+                            <input type="range" id="thresholdSlider" min="10" max="90" value="35" class="w-full accent-indigo-600 cursor-pointer">
+                            <div class="flex justify-between text-[10px] text-slate-400 mt-0.5">
+                                <span>Tinta Sangat Tipis</span>
+                                <span>Hapus Bayangan Kertas Kuat</span>
+                            </div>
+                        </div>
+
+                        <!-- Opsi Mode Warna Tinta -->
+                        <div class="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200">
+                            <div>
+                                <label class="block text-[11px] font-medium text-slate-600 mb-1">Warna Tinta Output:</label>
+                                <select id="inkColorSelect" class="w-full text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-700">
+                                    <option value="original">Asli (Pertahankan Warna)</option>
+                                    <option value="black" selected>Hitam Pekat (Rekomendasi)</option>
+                                    <option value="blue">Biru Tinta Pulpen</option>
+                                </select>
+                            </div>
+                            <div class="flex items-end pb-1">
+                                <label for="enhanceInkCheckbox" class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                                    <input type="checkbox" id="enhanceInkCheckbox" checked class="w-4 h-4 accent-indigo-600 rounded cursor-pointer">
+                                    <span>Kontras Tinggi</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-5 py-4 bg-slate-50 border-t border-slate-100 flex gap-3">
+                <button class="closeModalBtn flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-medium text-sm hover:bg-slate-100">
+                    Batal
+                </button>
+                <button id="useProcessedSigBtn" disabled class="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 disabled:bg-slate-300 text-white font-semibold text-sm hover:bg-indigo-700 shadow-sm">
+                    Tempel ke PDF
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- LOGIKA JAVASCRIPT UTAMA -->
+    <!-- ===================================================================== -->
+    <script>
+        // Konfigurasi Worker PDF.js
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // State Aplikasi Multi-PDF
+        // Setiap item dalam pdfDocuments: { id, name, pdfBytes, pdfDoc, currentPage, totalPages, pageSignatures }
+        let pdfDocuments = [];
+        let activeDocId = null;
+
+        // Helper untuk mendapatkan dokumen PDF yang sedang aktif
+        function getActiveDoc() {
+            return pdfDocuments.find(d => d.id === activeDocId) || null;
+        }
+
+        // Elemen DOM
+        const pdfInput = document.getElementById('pdfInput');
+        const uploadScreen = document.getElementById('uploadScreen');
+        const workspaceScreen = document.getElementById('workspaceScreen');
+        const bottomToolbar = document.getElementById('bottomToolbar');
+        const addMorePdfBtn = document.getElementById('addMorePdfBtn');
+        const downloadPdfBtn = document.getElementById('downloadPdfBtn');
+        const downloadAllPdfBtn = document.getElementById('downloadAllPdfBtn');
+        const pdfTabsBar = document.getElementById('pdfTabsBar');
+        
+        const pdfCanvas = document.getElementById('pdfCanvas');
+        const pdfCtx = pdfCanvas.getContext('2d');
+        const signaturesLayer = document.getElementById('signaturesLayer');
+        
+        const currentPageNumEl = document.getElementById('currentPageNum');
+        const totalPagesNumEl = document.getElementById('totalPagesNum');
+        const prevPageBtn = document.getElementById('prevPageBtn');
+        const nextPageBtn = document.getElementById('nextPageBtn');
+        const multiPageTools = document.getElementById('multiPageTools');
+        const autoDuplicateToggle = document.getElementById('autoDuplicateToggle');
+        const applyAllPagesBtn = document.getElementById('applyAllPagesBtn');
+
+        // Fungsi Notifikasi Toast
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const bgColor = type === 'error' ? 'bg-red-600' : (type === 'success' ? 'bg-emerald-600' : 'bg-slate-800');
+            toast.className = `${bgColor} text-white text-xs sm:text-sm font-medium px-4 py-3 rounded-xl shadow-lg flex items-center justify-between transition-all duration-300 opacity-0 translate-y-[-10px]`;
+            toast.innerHTML = `<span>${message}</span>`;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('opacity-0', 'translate-y-[-10px]');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // =====================================================================
+        // 1. MEMUAT, MENGELOLA TAB & MERENDER BANYAK DOKUMEN PDF
+        // =====================================================================
+        pdfInput.addEventListener('change', async (e) => {
+            const files = Array.from(e.target.files);
+            if (!files.length) return;
+
+            let loadedCount = 0;
+            let lastAddedId = null;
+
+            showToast(`Memuat ${files.length} dokumen PDF...`);
+
+            for (const file of files) {
+                if (file.type !== 'application/pdf') {
+                    showToast(`File "${file.name}" bukan format PDF.`, 'error');
+                    continue;
+                }
+
+                try {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const bytesCopy = arrayBuffer.slice(0);
+                    const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+                    const parsedPdfDoc = await loadingTask.promise;
+
+                    const docId = 'doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+                    pdfDocuments.push({
+                        id: docId,
+                        name: file.name,
+                        pdfBytes: bytesCopy,
+                        pdfDoc: parsedPdfDoc,
+                        currentPage: 1,
+                        totalPages: parsedPdfDoc.numPages,
+                        pageSignatures: {}
+                    });
+
+                    lastAddedId = docId;
+                    loadedCount++;
+                } catch (err) {
+                    console.error(err);
+                    showToast(`Gagal membaca "${file.name}". Pastikan tidak terkunci sandi.`, 'error');
+                }
+            }
+
+            // Reset input agar bisa mengunggah file yang sama lagi jika diperlukan
+            pdfInput.value = '';
+
+            if (loadedCount > 0 && lastAddedId) {
+                activeDocId = lastAddedId;
+                updateWorkspaceVisibility();
+                renderPdfTabs();
+                await renderActivePdfPage();
+                showToast(`${loadedCount} dokumen PDF siap ditandatangani!`, 'success');
+            }
+        });
+
+        function updateWorkspaceVisibility() {
+            const hasDocs = pdfDocuments.length > 0;
+            if (hasDocs) {
+                uploadScreen.classList.add('hidden');
+                workspaceScreen.classList.remove('hidden');
+                bottomToolbar.classList.remove('hidden');
+                addMorePdfBtn.classList.remove('hidden');
+                pdfTabsBar.classList.remove('hidden');
+                downloadPdfBtn.disabled = false;
+
+                if (pdfDocuments.length > 1) {
+                    downloadAllPdfBtn.classList.remove('hidden');
+                } else {
+                    downloadAllPdfBtn.classList.add('hidden');
+                }
+            } else {
+                uploadScreen.classList.remove('hidden');
+                workspaceScreen.classList.add('hidden');
+                bottomToolbar.classList.add('hidden');
+                addMorePdfBtn.classList.add('hidden');
+                pdfTabsBar.classList.add('hidden');
+                downloadAllPdfBtn.classList.add('hidden');
+                downloadPdfBtn.disabled = true;
+            }
+        }
+
+        function renderPdfTabs() {
+            pdfTabsBar.innerHTML = '';
+
+            pdfDocuments.forEach((doc, index) => {
+                const isActive = doc.id === activeDocId;
+                const sigCount = Object.values(doc.pageSignatures).reduce((sum, arr) => sum + arr.length, 0);
+
+                const tab = document.createElement('div');
+                tab.className = `flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer shrink-0 transition border ${
+                    isActive 
+                        ? 'bg-white text-blue-700 border-blue-400 shadow-sm' 
+                        : 'bg-slate-100/80 text-slate-600 border-transparent hover:bg-white/70'
+                }`;
+
+                tab.innerHTML = `
+                    <i class="fa-solid fa-file-pdf ${isActive ? 'text-red-500' : 'text-slate-400'}"></i>
+                    <span class="max-w-[130px] sm:max-w-[180px] truncate" title="${doc.name}">${doc.name}</span>
+                    ${sigCount > 0 ? `<span class="bg-emerald-100 text-emerald-700 text-[10px] font-bold px-1.5 py-0.5 rounded-full" title="${sigCount} tanda tangan"><i class="fa-solid fa-signature mr-0.5"></i>${sigCount}</span>` : ''}
+                    <button class="close-tab-btn ml-1 w-5 h-5 rounded-full hover:bg-red-100 hover:text-red-600 flex items-center justify-center text-slate-400 transition" title="Tutup Dokumen">
+                        <i class="fa-solid fa-xmark text-[11px]"></i>
+                    </button>
+                `;
+
+                // Klik tab untuk pindah dokumen
+                tab.addEventListener('click', async (e) => {
+                    if (e.target.closest('.close-tab-btn')) return;
+                    if (activeDocId !== doc.id) {
+                        activeDocId = doc.id;
+                        renderPdfTabs();
+                        await renderActivePdfPage();
+                    }
+                });
+
+                // Klik tombol X untuk menutup/menghapus dokumen dari daftar
+                tab.querySelector('.close-tab-btn').addEventListener('click', async (e) => {
+                    e.stopPropagation();
+                    pdfDocuments = pdfDocuments.filter(d => d.id !== doc.id);
+                    if (activeDocId === doc.id) {
+                        activeDocId = pdfDocuments.length > 0 ? pdfDocuments[pdfDocuments.length - 1].id : null;
+                    }
+                    updateWorkspaceVisibility();
+                    if (activeDocId) {
+                        renderPdfTabs();
+                        await renderActivePdfPage();
+                    }
+                });
+
+                pdfTabsBar.appendChild(tab);
+            });
+
+            // Tombol cepat "+ Tambah" di ujung bilah tab
+            const quickAddBtn = document.createElement('label');
+            quickAddBtn.setAttribute('for', 'pdfInput');
+            quickAddBtn.className = 'cursor-pointer flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-blue-600 hover:bg-blue-50 shrink-0 transition';
+            quickAddBtn.innerHTML = `<i class="fa-solid fa-plus"></i> <span>Tambah</span>`;
+            pdfTabsBar.appendChild(quickAddBtn);
+        }
+
+        async function renderActivePdfPage() {
+            const doc = getActiveDoc();
+            if (!doc) return;
+
+            const page = await doc.pdfDoc.getPage(doc.currentPage);
+            
+            // Hitung skala optimal agar pas di layar HP maupun Desktop
+            const containerWidth = Math.min(window.innerWidth - 32, 800);
+            const unscaledViewport = page.getViewport({ scale: 1 });
+            const scale = (containerWidth / unscaledViewport.width) * (window.devicePixelRatio > 1 ? 1.5 : 1.2);
+            
+            const viewport = page.getViewport({ scale: scale });
+            pdfCanvas.width = viewport.width;
+            pdfCanvas.height = viewport.height;
+
+            const renderContext = {
+                canvasContext: pdfCtx,
+                viewport: viewport
+            };
+
+            await page.render(renderContext).promise;
+
+            currentPageNumEl.textContent = doc.currentPage;
+            totalPagesNumEl.textContent = doc.totalPages;
+            prevPageBtn.disabled = doc.currentPage <= 1;
+            nextPageBtn.disabled = doc.currentPage >= doc.totalPages;
+
+            // Render ulang tanda tangan yang tersimpan di halaman dokumen ini
+            renderSignaturesForCurrentPage();
+        }
+
+        prevPageBtn.addEventListener('click', () => {
+            const doc = getActiveDoc();
+            if (doc && doc.currentPage > 1) {
+                doc.currentPage--;
+                renderActivePdfPage();
+            }
+        });
+
+        nextPageBtn.addEventListener('click', () => {
+            const doc = getActiveDoc();
+            if (doc && doc.currentPage < doc.totalPages) {
+                doc.currentPage++;
+                renderActivePdfPage();
+            }
+        });
+
+        // =====================================================================
+        // 2. MODAL GAMBAR TANDA TANGAN LANGSUNG
+        // =====================================================================
+        const drawModal = document.getElementById('drawModal');
+        const drawCanvas = document.getElementById('drawCanvas');
+        const drawCtx = drawCanvas.getContext('2d');
+        const drawPlaceholder = document.getElementById('drawPlaceholder');
+        let isDrawing = false;
+        let hasDrawn = false;
+        let penColor = '#000000';
+
+        document.getElementById('openDrawModalBtn').addEventListener('click', () => {
+            drawModal.classList.remove('hidden');
+            resizeDrawCanvas();
+        });
+
+        function resizeDrawCanvas() {
+            const rect = drawCanvas.parentElement.getBoundingClientRect();
+            drawCanvas.width = rect.width;
+            drawCanvas.height = rect.height;
+            drawCtx.lineCap = 'round';
+            drawCtx.lineJoin = 'round';
+            drawCtx.lineWidth = 3.5;
+            drawCtx.strokeStyle = penColor;
+            hasDrawn = false;
+            drawPlaceholder.classList.remove('hidden');
+        }
+
+        // Pilihan warna pena
+        document.querySelectorAll('.pen-color').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.pen-color').forEach(b => b.classList.remove('ring-2', 'ring-offset-2', 'ring-blue-500'));
+                btn.classList.add('ring-2', 'ring-offset-2', 'ring-blue-500');
+                penColor = btn.dataset.color;
+                drawCtx.strokeStyle = penColor;
+            });
+        });
+
+        function getDrawCoords(e) {
+            const rect = drawCanvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return {
+                x: clientX - rect.left,
+                y: clientY - rect.top
+            };
+        }
+
+        function startDraw(e) {
+            e.preventDefault();
+            isDrawing = true;
+            hasDrawn = true;
+            drawPlaceholder.classList.add('hidden');
+            const { x, y } = getDrawCoords(e);
+            drawCtx.beginPath();
+            drawCtx.moveTo(x, y);
+        }
+
+        function moveDraw(e) {
+            if (!isDrawing) return;
+            e.preventDefault();
+            const { x, y } = getDrawCoords(e);
+            drawCtx.lineTo(x, y);
+            drawCtx.stroke();
+        }
+
+        function endDraw() {
+            isDrawing = false;
+        }
+
+        drawCanvas.addEventListener('mousedown', startDraw);
+        drawCanvas.addEventListener('mousemove', moveDraw);
+        drawCanvas.addEventListener('mouseup', endDraw);
+        drawCanvas.addEventListener('mouseleave', endDraw);
+
+        drawCanvas.addEventListener('touchstart', startDraw, { passive: false });
+        drawCanvas.addEventListener('touchmove', moveDraw, { passive: false });
+        drawCanvas.addEventListener('touchend', endDraw);
+
+        document.getElementById('clearDrawBtn').addEventListener('click', () => {
+            drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+            hasDrawn = false;
+            drawPlaceholder.classList.remove('hidden');
+        });
+
+        document.getElementById('saveDrawSigBtn').addEventListener('click', () => {
+            if (!hasDrawn) {
+                showToast('Silakan gambar tanda tangan terlebih dahulu.', 'error');
+                return;
+            }
+            // Pangkas area kosong di sekitar tanda tangan
+            const trimmedDataUrl = trimTransparentCanvas(drawCanvas);
+            addSignatureToCurrentPage(trimmedDataUrl);
+            drawModal.classList.add('hidden');
+        });
+
+        // =====================================================================
+        // 3. MODAL UPLOAD FOTO TANDA TANGAN + AUTO REMOVE BACKGROUND
+        // =====================================================================
+        const uploadSigModal = document.getElementById('uploadSigModal');
+        const sigImageInput = document.getElementById('sigImageInput');
+        const bgRemovalPreviewSection = document.getElementById('bgRemovalPreviewSection');
+        const processedSigCanvas = document.getElementById('processedSigCanvas');
+        const processedSigCtx = processedSigCanvas.getContext('2d');
+        const thresholdSlider = document.getElementById('thresholdSlider');
+        const thresholdValText = document.getElementById('thresholdValText');
+        const enhanceInkCheckbox = document.getElementById('enhanceInkCheckbox');
+        const inkColorSelect = document.getElementById('inkColorSelect');
+        const useProcessedSigBtn = document.getElementById('useProcessedSigBtn');
+
+        let uploadedRawImage = null;
+
+        document.getElementById('openUploadSigModalBtn').addEventListener('click', () => {
+            uploadSigModal.classList.remove('hidden');
+        });
+
+        sigImageInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    uploadedRawImage = img;
+                    bgRemovalPreviewSection.classList.remove('hidden');
+                    useProcessedSigBtn.disabled = false;
+                    processSignatureBackground();
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        thresholdSlider.addEventListener('input', () => {
+            thresholdValText.textContent = thresholdSlider.value;
+            if (uploadedRawImage) processSignatureBackground();
+        });
+
+        enhanceInkCheckbox.addEventListener('change', () => {
+            if (uploadedRawImage) processSignatureBackground();
+        });
+
+        inkColorSelect.addEventListener('change', () => {
+            if (uploadedRawImage) processSignatureBackground();
+        });
+
+        /**
+         * Algoritma Penghapus Background Adaptif (Adaptive Local Background Removal):
+         * Menghitung warna rata-rata kertas di sekitar tiap piksel (menggunakan Integral Image)
+         * sehingga bayangan tangan/HP atau kertas kusam otomatis terdeteksi sebagai background
+         * dan dihapus bersih tanpa memotong goresan tinta tipis.
+         */
+        function processSignatureBackground() {
+            if (!uploadedRawImage) return;
+
+            // Resolusi optimal untuk pemrosesan cepat dan tajam di HP
+            const maxDim = 900;
+            let w = uploadedRawImage.width;
+            let h = uploadedRawImage.height;
+            if (w > maxDim || h > maxDim) {
+                const ratio = Math.min(maxDim / w, maxDim / h);
+                w = Math.round(w * ratio);
+                h = Math.round(h * ratio);
+            }
+
+            processedSigCanvas.width = w;
+            processedSigCanvas.height = h;
+            processedSigCtx.drawImage(uploadedRawImage, 0, 0, w, h);
+
+            const imgData = processedSigCtx.getImageData(0, 0, w, h);
+            const data = imgData.data;
+            const sensitivity = parseInt(thresholdSlider.value, 10); // Default 35
+            const enhanceInk = enhanceInkCheckbox.checked;
+            const inkMode = inkColorSelect.value;
+
+            // 1. Hitung luminance untuk setiap piksel & buat Integral Image untuk deteksi bayangan lokal
+            const gray = new Float32Array(w * h);
+            const integral = new Float64Array((w + 1) * (h + 1));
+
+            for (let y = 0; y < h; y++) {
+                let rowSum = 0;
+                for (let x = 0; x < w; x++) {
+                    const idx = (y * w + x) * 4;
+                    // Luminance perseptual
+                    const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+                    gray[y * w + x] = lum;
+                    rowSum += lum;
+                    integral[(y + 1) * (w + 1) + (x + 1)] = integral[y * (w + 1) + (x + 1)] + rowSum;
+                }
+            }
+
+            // Radius area lokal (sekitar 8% dari lebar gambar) untuk mengukur warna kertas setempat
+            const radius = Math.max(15, Math.round(Math.min(w, h) * 0.08));
+
+            for (let y = 0; y < h; y++) {
+                const y1 = Math.max(0, y - radius);
+                const y2 = Math.min(h - 1, y + radius);
+                for (let x = 0; x < w; x++) {
+                    const x1 = Math.max(0, x - radius);
+                    const x2 = Math.min(w - 1, x + radius);
+
+                    const count = (x2 - x1 + 1) * (y2 - y1 + 1);
+                    const sum = integral[(y2 + 1) * (w + 1) + (x2 + 1)]
+                              - integral[y1 * (w + 1) + (x2 + 1)]
+                              - integral[(y2 + 1) * (w + 1) + x1]
+                              + integral[y1 * (w + 1) + x1];
+
+                    const localMean = sum / count;
+                    const currentLum = gray[y * w + x];
+
+                    // Seberapa jauh piksel ini lebih gelap dibanding kertas di sekitarnya
+                    const diff = localMean - currentLum;
+                    const idx = (y * w + x) * 4;
+
+                    // Ambang batas dinamis berdasarkan sensitivitas user
+                    const cutoff = sensitivity * 0.85;
+                    const feather = 18; // Area gradasi halus agar tepi tinta tidak bergerigi
+
+                    if (diff < cutoff) {
+                        // Piksel adalah kertas / bayangan kertas -> Transparan
+                        data[idx + 3] = 0;
+                    } else {
+                        // Piksel adalah tinta tanda tangan
+                        let alpha = 255;
+                        if (diff < cutoff + feather) {
+                            alpha = Math.round(((diff - cutoff) / feather) * 255);
+                        }
+                        data[idx + 3] = alpha;
+
+                        // Pewarnaan & Penajaman Tinta
+                        if (inkMode === 'black') {
+                            data[idx] = 15;
+                            data[idx + 1] = 18;
+                            data[idx + 2] = 25;
+                        } else if (inkMode === 'blue') {
+                            data[idx] = 15;
+                            data[idx + 1] = 55;
+                            data[idx + 2] = 165;
+                        } else if (enhanceInk) {
+                            // Mode warna asli dengan koreksi white-balance berdasarkan warna kertas lokal
+                            const normFactor = 255 / Math.max(1, localMean);
+                            data[idx] = Math.min(255, Math.max(0, (data[idx] * normFactor) * 0.65));
+                            data[idx + 1] = Math.min(255, Math.max(0, (data[idx + 1] * normFactor) * 0.65));
+                            data[idx + 2] = Math.min(255, Math.max(0, (data[idx + 2] * normFactor) * 0.65));
+                        }
+                    }
+                }
+            }
+
+            processedSigCtx.putImageData(imgData, 0, 0);
+        }
+
+        useProcessedSigBtn.addEventListener('click', () => {
+            if (!uploadedRawImage) return;
+            // Pangkas margin transparan berlebih agar kotak tanda tangan presisi
+            const trimmedDataUrl = trimTransparentCanvas(processedSigCanvas);
+            addSignatureToCurrentPage(trimmedDataUrl);
+            uploadSigModal.classList.add('hidden');
+            showToast('Tanda tangan transparan ditambahkan!', 'success');
+        });
+
+        // Fungsi menutup semua modal
+        document.querySelectorAll('.closeModalBtn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                drawModal.classList.add('hidden');
+                uploadSigModal.classList.add('hidden');
+            });
+        });
+
+        /**
+         * Memangkas area transparan di sekeliling gambar pada canvas
+         */
+        function trimTransparentCanvas(sourceCanvas) {
+            const w = sourceCanvas.width;
+            const h = sourceCanvas.height;
+            const ctx = sourceCanvas.getContext('2d');
+            const imgData = ctx.getImageData(0, 0, w, h).data;
+
+            let minX = w, minY = h, maxX = 0, maxY = 0;
+            let found = false;
+
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const alpha = imgData[(y * w + x) * 4 + 3];
+                    if (alpha > 15) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                        found = true;
+                    }
+                }
+            }
+
+            if (!found) return sourceCanvas.toDataURL('image/png');
+
+            const pad = 10;
+            minX = Math.max(0, minX - pad);
+            minY = Math.max(0, minY - pad);
+            maxX = Math.min(w, maxX + pad);
+            maxY = Math.min(h, maxY + pad);
+
+            const trimW = maxX - minX;
+            const trimH = maxY - minY;
+
+            const trimmedCanvas = document.createElement('canvas');
+            trimmedCanvas.width = trimW;
+            trimmedCanvas.height = trimH;
+            trimmedCanvas.getContext('2d').drawImage(sourceCanvas, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+
+            return trimmedCanvas.toDataURL('image/png');
+        }
+
+        // =====================================================================
+        // 4. MANAJEMEN OVERLAY TANDA TANGAN (GESER & RESIZE DI LAYAR HP/PC)
+        // =====================================================================
+        function addSignatureToCurrentPage(dataUrl) {
+            const doc = getActiveDoc();
+            if (!doc) return;
+
+            const img = new Image();
+            img.onload = () => {
+                if (!doc.pageSignatures[doc.currentPage]) {
+                    doc.pageSignatures[doc.currentPage] = [];
+                }
+
+                // Ukuran default proporsional (28% lebar halaman PDF)
+                const aspectRatio = img.height / img.width;
+                const wPct = 0.28;
+                const layerRect = signaturesLayer.getBoundingClientRect();
+                const layerW = layerRect.width || pdfCanvas.clientWidth || 320;
+                const layerH = layerRect.height || pdfCanvas.clientHeight || 450;
+                const hPct = (wPct * layerW * aspectRatio) / layerH;
+
+                const newSig = {
+                    id: 'sig_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+                    groupId: 'grp_' + Date.now(),
+                    dataUrl: dataUrl,
+                    xPct: 0.35, // Posisi tengah
+                    yPct: 0.40,
+                    wPct: wPct,
+                    hPct: hPct
+                };
+
+                doc.pageSignatures[doc.currentPage].push(newSig);
+                renderSignaturesForCurrentPage();
+                renderPdfTabs(); // Perbarui badge jumlah tanda tangan pada tab
+
+                // Jika mode "Auto Semua Halaman" aktif, langsung duplikat ke semua halaman
+                if (autoDuplicateToggle.checked && doc.totalPages > 1) {
+                    duplicateSignatureToAllPages(newSig, true);
+                }
+            };
+            img.src = dataUrl;
+        }
+
+        function renderSignaturesForCurrentPage() {
+            signaturesLayer.innerHTML = '';
+            const doc = getActiveDoc();
+            if (!doc) return;
+
+            const sigs = doc.pageSignatures[doc.currentPage] || [];
+
+            sigs.forEach(sig => {
+                const el = document.createElement('div');
+                el.className = 'sig-overlay active';
+                el.style.left = `${sig.xPct * 100}%`;
+                el.style.top = `${sig.yPct * 100}%`;
+                el.style.width = `${sig.wPct * 100}%`;
+                el.style.height = `${sig.hPct * 100}%`;
+
+                el.innerHTML = `
+                    <img src="${sig.dataUrl}" class="w-full h-full object-contain pointer-events-none" draggable="false">
+                    ${doc.totalPages > 1 ? `<button type="button" class="duplicate-all-handle" title="Terapkan ke Semua Halaman"><i class="fa-solid fa-clone"></i></button>` : ''}
+                    <button type="button" class="delete-handle" title="Hapus"><i class="fa-solid fa-xmark"></i></button>
+                    <div class="resize-handle" title="Ubah Ukuran"><i class="fa-solid fa-up-right-and-down-left-from-center text-[10px]"></i></div>
+                `;
+
+                // Tombol Duplikat ke Semua Halaman (mendukung klik & sentuhan layar HP)
+                const dupBtn = el.querySelector('.duplicate-all-handle');
+                if (dupBtn) {
+                    const handleDuplicate = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        duplicateSignatureToAllPages(sig, false);
+                    };
+                    dupBtn.addEventListener('click', handleDuplicate);
+                    dupBtn.addEventListener('touchend', handleDuplicate, { passive: false });
+                }
+
+                // Tombol Hapus (mendukung klik & sentuhan layar HP)
+                const delBtn = el.querySelector('.delete-handle');
+                const handleDelete = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (autoDuplicateToggle.checked && sig.groupId) {
+                        // Hapus di semua halaman jika mode otomatis aktif
+                        for (let p = 1; p <= doc.totalPages; p++) {
+                            if (doc.pageSignatures[p]) {
+                                doc.pageSignatures[p] = doc.pageSignatures[p].filter(item => item.groupId !== sig.groupId && item.id !== sig.id);
+                            }
+                        }
+                    } else {
+                        doc.pageSignatures[doc.currentPage] = doc.pageSignatures[doc.currentPage].filter(item => item.id !== sig.id);
+                    }
+                    renderSignaturesForCurrentPage();
+                    renderPdfTabs();
+                };
+                delBtn.addEventListener('click', handleDelete);
+                delBtn.addEventListener('touchend', handleDelete, { passive: false });
+
+                // Logika Geser (Drag)
+                setupDragInteraction(el, sig);
+
+                // Logika Ubah Ukuran (Resize)
+                setupResizeInteraction(el.querySelector('.resize-handle'), el, sig);
+
+                signaturesLayer.appendChild(el);
+            });
+
+            // Tampilkan kontrol multi-halaman jika dokumen memiliki > 1 halaman
+            if (doc.totalPages > 1) {
+                multiPageTools.classList.remove('hidden');
+                applyAllPagesBtn.disabled = sigs.length === 0;
+                applyAllPagesBtn.classList.toggle('opacity-50', sigs.length === 0);
+            } else {
+                multiPageTools.classList.add('hidden');
+            }
+        }
+
+        /**
+         * Menyalin atau menyinkronkan tanda tangan ke seluruh halaman pada dokumen aktif.
+         */
+        function duplicateSignatureToAllPages(sourceSig, isSilent = false) {
+            const doc = getActiveDoc();
+            if (!doc || doc.totalPages <= 1) return 0;
+
+            if (!sourceSig.groupId) {
+                sourceSig.groupId = 'grp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5);
+            }
+
+            let affectedPages = 0;
+            for (let pageNum = 1; pageNum <= doc.totalPages; pageNum++) {
+                if (pageNum === doc.currentPage) continue;
+
+                if (!doc.pageSignatures[pageNum]) {
+                    doc.pageSignatures[pageNum] = [];
+                }
+
+                // Cari apakah tanda tangan dari grup yang sama sudah ada di halaman target
+                const existingSameGroup = doc.pageSignatures[pageNum].find(item => item.groupId === sourceSig.groupId);
+
+                if (existingSameGroup) {
+                    // Perbarui posisi & ukurannya agar sinkron
+                    existingSameGroup.xPct = sourceSig.xPct;
+                    existingSameGroup.yPct = sourceSig.yPct;
+                    existingSameGroup.wPct = sourceSig.wPct;
+                    existingSameGroup.hPct = sourceSig.hPct;
+                    affectedPages++;
+                } else {
+                    // Tambahkan baru ke halaman target
+                    doc.pageSignatures[pageNum].push({
+                        id: 'sig_' + Date.now() + '_' + pageNum + '_' + Math.random().toString(36).substring(2, 6),
+                        groupId: sourceSig.groupId,
+                        dataUrl: sourceSig.dataUrl,
+                        xPct: sourceSig.xPct,
+                        yPct: sourceSig.yPct,
+                        wPct: sourceSig.wPct,
+                        hPct: sourceSig.hPct
+                    });
+                    affectedPages++;
+                }
+            }
+
+            renderPdfTabs();
+            if (!isSilent && affectedPages > 0) {
+                showToast(`Tanda tangan berhasil diterapkan ke semua (${doc.totalPages}) halaman!`, 'success');
+            }
+            return affectedPages;
+        }
+
+        // Event listener untuk tombol "Duplikat Sekarang" di bilah navigasi atas
+        applyAllPagesBtn.addEventListener('click', () => {
+            const doc = getActiveDoc();
+            if (!doc) return;
+            const currentSigs = doc.pageSignatures[doc.currentPage] || [];
+            if (currentSigs.length === 0) {
+                showToast('Tempelkan tanda tangan di halaman ini terlebih dahulu.', 'error');
+                return;
+            }
+
+            currentSigs.forEach(sig => duplicateSignatureToAllPages(sig, true));
+            showToast(`Semua tanda tangan diterapkan ke ${doc.totalPages} halaman!`, 'success');
+        });
+
+        // Event listener saat checkbox "Auto Semua Halaman" diaktifkan
+        autoDuplicateToggle.addEventListener('change', () => {
+            const doc = getActiveDoc();
+            if (autoDuplicateToggle.checked && doc && doc.totalPages > 1) {
+                const currentSigs = doc.pageSignatures[doc.currentPage] || [];
+                if (currentSigs.length > 0) {
+                    currentSigs.forEach(sig => duplicateSignatureToAllPages(sig, true));
+                    showToast(`Mode Otomatis Aktif: Tanda tangan disinkronkan ke ${doc.totalPages} halaman.`, 'success');
+                } else {
+                    showToast('Mode Otomatis Aktif: TTD baru akan otomatis muncul di semua halaman.', 'info');
+                }
+            }
+        });
+
+        function setupDragInteraction(el, sig) {
+            let startX, startY, initialLeft, initialTop;
+
+            const onStart = (e) => {
+                if (e.target.closest('.delete-handle') || e.target.closest('.resize-handle') || e.target.closest('.duplicate-all-handle')) return;
+                e.preventDefault();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                startX = clientX;
+                startY = clientY;
+                initialLeft = el.offsetLeft;
+                initialTop = el.offsetTop;
+
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onEnd);
+                document.addEventListener('touchmove', onMove, { passive: false });
+                document.addEventListener('touchend', onEnd);
+            };
+
+            const onMove = (e) => {
+                e.preventDefault();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                const dx = clientX - startX;
+                const dy = clientY - startY;
+
+                const parentW = signaturesLayer.clientWidth;
+                const parentH = signaturesLayer.clientHeight;
+
+                let newLeft = Math.max(0, Math.min(parentW - el.offsetWidth, initialLeft + dx));
+                let newTop = Math.max(0, Math.min(parentH - el.offsetHeight, initialTop + dy));
+
+                sig.xPct = newLeft / parentW;
+                sig.yPct = newTop / parentH;
+
+                el.style.left = `${sig.xPct * 100}%`;
+                el.style.top = `${sig.yPct * 100}%`;
+            };
+
+            const onEnd = () => {
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onEnd);
+                document.removeEventListener('touchmove', onMove);
+                document.removeEventListener('touchend', onEnd);
+
+                // Jika mode Auto Semua Halaman aktif, ikut geser TTD di halaman lain
+                if (autoDuplicateToggle.checked) {
+                    duplicateSignatureToAllPages(sig, true);
+                }
+            };
+
+            el.addEventListener('mousedown', onStart);
+            el.addEventListener('touchstart', onStart, { passive: false });
+        }
+
+        function setupResizeInteraction(handle, el, sig) {
+            let startX, startW, startH;
+
+            const onStart = (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                startX = clientX;
+                startW = el.offsetWidth;
+                startH = el.offsetHeight;
+
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onEnd);
+                document.addEventListener('touchmove', onMove, { passive: false });
+                document.addEventListener('touchend', onEnd);
+            };
+
+            const onMove = (e) => {
+                e.preventDefault();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const dx = clientX - startX;
+
+                const parentW = signaturesLayer.clientWidth;
+                const parentH = signaturesLayer.clientHeight;
+                const aspect = startH / startW;
+
+                let newW = Math.max(40, Math.min(parentW - el.offsetLeft, startW + dx));
+                let newH = newW * aspect;
+
+                if (el.offsetTop + newH > parentH) {
+                    newH = parentH - el.offsetTop;
+                    newW = newH / aspect;
+                }
+
+                sig.wPct = newW / parentW;
+                sig.hPct = newH / parentH;
+
+                el.style.width = `${sig.wPct * 100}%`;
+                el.style.height = `${sig.hPct * 100}%`;
+            };
+
+            const onEnd = () => {
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onEnd);
+                document.removeEventListener('touchmove', onMove);
+                document.removeEventListener('touchend', onEnd);
+
+                // Jika mode Auto Semua Halaman aktif, ikut ubah ukuran TTD di halaman lain
+                if (autoDuplicateToggle.checked) {
+                    duplicateSignatureToAllPages(sig, true);
+                }
+            };
+
+            handle.addEventListener('mousedown', onStart);
+            handle.addEventListener('touchstart', onStart, { passive: false });
+        }
+
+        // =====================================================================
+        // 5. MENYIMPAN & MENGUNDUH FILE PDF HASIL AKHIR (PDF-LIB)
+        // =====================================================================
+        async function buildAndDownloadSingleDoc(doc) {
+            const { PDFDocument } = PDFLib;
+            const pdfDocLib = await PDFDocument.load(doc.pdfBytes);
+            const pages = pdfDocLib.getPages();
+
+            for (const [pageStr, sigList] of Object.entries(doc.pageSignatures)) {
+                const pageIndex = parseInt(pageStr, 10) - 1;
+                if (pageIndex < 0 || pageIndex >= pages.length) continue;
+
+                const targetPage = pages[pageIndex];
+                const { width: pageWidth, height: pageHeight } = targetPage.getSize();
+
+                for (const sig of sigList) {
+                    const pngImageBytes = await fetch(sig.dataUrl).then(res => res.arrayBuffer());
+                    const pngImage = await pdfDocLib.embedPng(pngImageBytes);
+
+                    const sigWidth = sig.wPct * pageWidth;
+                    const sigHeight = sig.hPct * pageHeight;
+                    const sigX = sig.xPct * pageWidth;
+                    // Koordinat Y di PDF dimulai dari bawah ke atas
+                    const sigY = pageHeight - (sig.yPct * pageHeight) - sigHeight;
+
+                    targetPage.drawImage(pngImage, {
+                        x: sigX,
+                        y: sigY,
+                        width: sigWidth,
+                        height: sigHeight
+                    });
+                }
+            }
+
+            const modifiedPdfBytes = await pdfDocLib.save();
+            const blob = new Blob([modifiedPdfBytes], { type: 'application/pdf' });
+            const url = URL.createObjectURL(blob);
+
+            const cleanName = doc.name.replace(/\.pdf$/i, '');
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${cleanName}_Signed.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        // Simpan PDF yang sedang aktif
+        downloadPdfBtn.addEventListener('click', async () => {
+            const doc = getActiveDoc();
+            if (!doc) return;
+
+            const totalSigs = Object.values(doc.pageSignatures).reduce((acc, arr) => acc + arr.length, 0);
+            if (totalSigs === 0) {
+                showToast(`Tambahkan minimal satu tanda tangan pada "${doc.name}".`, 'error');
+                return;
+            }
+
+            try {
+                downloadPdfBtn.disabled = true;
+                downloadPdfBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Memproses...</span>`;
+
+                await buildAndDownloadSingleDoc(doc);
+                showToast(`"${doc.name}" berhasil disimpan!`, 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('Terjadi kesalahan saat membuat PDF akhir.', 'error');
+            } finally {
+                downloadPdfBtn.disabled = false;
+                downloadPdfBtn.innerHTML = `<i class="fa-solid fa-download"></i> <span>Simpan PDF</span>`;
+            }
+        });
+
+        // Simpan Semua PDF yang sudah diberi tanda tangan
+        downloadAllPdfBtn.addEventListener('click', async () => {
+            const signedDocs = pdfDocuments.filter(doc => 
+                Object.values(doc.pageSignatures).reduce((acc, arr) => acc + arr.length, 0) > 0
+            );
+
+            if (signedDocs.length === 0) {
+                showToast('Belum ada dokumen yang diberi tanda tangan.', 'error');
+                return;
+            }
+
+            try {
+                downloadAllPdfBtn.disabled = true;
+                downloadAllPdfBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Menyimpan...</span>`;
+
+                for (let i = 0; i < signedDocs.length; i++) {
+                    await buildAndDownloadSingleDoc(signedDocs[i]);
+                    // Jeda singkat agar browser HP tidak memblokir unduhan beruntun
+                    if (i < signedDocs.length - 1) {
+                        await new Promise(resolve => setTimeout(resolve, 500));
+                    }
+                }
+
+                showToast(`${signedDocs.length} dokumen PDF berhasil diunduh!`, 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('Gagal mengunduh beberapa dokumen PDF.', 'error');
+            } finally {
+                downloadAllPdfBtn.disabled = false;
+                downloadAllPdfBtn.innerHTML = `<i class="fa-solid fa-file-zipper"></i> <span class="hidden md:inline">Simpan Semua</span>`;
+            }
+        });
+
+        // Menyesuaikan ulang tampilan saat rotasi layar HP berubah
+        window.addEventListener('resize', () => {
+            if (getActiveDoc()) {
+                renderActivePdfPage();
+            }
+        });
+    </script>
+</body>
+</html>
